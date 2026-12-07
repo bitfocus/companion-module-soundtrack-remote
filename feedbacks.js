@@ -82,10 +82,11 @@ module.exports = function (self) {
       },
     ],
     callback: function (feedback) {
-      if (self.currentTrack.source) {
-        return (
-          self.currentTrack.source.__typename === feedback.options.source_type
-        );
+      const type = self.currentTrack?.source?.__typename;
+      if (type) {
+        // The API reports schedules as "ScheduleSource"
+        const normalized = type === "ScheduleSource" ? "Schedule" : type;
+        return normalized === feedback.options.source_type;
       } else {
         return false;
       }
@@ -104,16 +105,15 @@ module.exports = function (self) {
         type: "dropdown",
         label: "Playlist",
         choices: self.playlists ? self.playlists : [],
-        default: self.playlists ? self.playlists[0].id : "",
+        default: self.playlists?.length > 0 ? self.playlists[0].id : "",
       },
     ],
     callback: function (feedback) {
-      if (self.currentTrack.source.__typename === "Playlist") {
-        return self.currentTrack.source.id === feedback.options.playlist;
-      } else if (self.currentTrack.source.__typename === "Schedule") {
-        return (
-          self.currentTrack.source.playlist.id === feedback.options.playlist
-        );
+      const source = self.currentTrack?.source;
+      if (source?.__typename === "Playlist") {
+        return source.id === feedback.options.playlist;
+      } else if (source?.__typename === "ScheduleSource") {
+        return source.playlist?.id === feedback.options.playlist;
       } else {
         return false;
       }
@@ -132,12 +132,13 @@ module.exports = function (self) {
         type: "dropdown",
         label: "Schedule",
         choices: self.schedules ? self.schedules : [],
-        default: self.schedules.length > 0 ? self.schedules[0].id : "",
+        default: self.schedules?.length > 0 ? self.schedules[0].id : "",
       },
     ],
     callback: function (feedback) {
-      if (self.currentTrack.source.__typename === "Schedule") {
-        return self.currentTrack.source.id === feedback.options.schedule;
+      const source = self.currentTrack?.source;
+      if (source?.__typename === "ScheduleSource") {
+        return source.schedule?.id === feedback.options.schedule;
       } else {
         return false;
       }
@@ -152,8 +153,8 @@ module.exports = function (self) {
     },
     options: [],
     callback: function (feedback) {
-      if (self.currentTrack) {
-        return self.currentTrack.playable.explicit;
+      if (self.currentTrack?.playable) {
+        return self.currentTrack?.playable?.explicit;
       } else {
         return false;
       }
@@ -175,8 +176,8 @@ module.exports = function (self) {
       },
     ],
     callback: function (feedback) {
-      if (self.currentTrack) {
-        return self.currentTrack.playable.id === feedback.options.track_id;
+      if (self.currentTrack?.playable) {
+        return self.currentTrack?.playable?.id === feedback.options.track_id;
       } else {
         return false;
       }
@@ -198,9 +199,9 @@ module.exports = function (self) {
       },
     ],
     callback: function (feedback) {
-      if (self.currentTrack) {
+      if (self.currentTrack?.playable) {
         return (
-          self.currentTrack.playable.title === feedback.options.track_title
+          self.currentTrack?.playable?.title === feedback.options.track_title
         );
       } else {
         return false;
@@ -216,8 +217,8 @@ module.exports = function (self) {
     },
     options: [],
     callback: function (feedback) {
-      if (self.upcomingTrack) {
-        return self.upcomingTrack.playable.explicit;
+      if (self.upcomingTrack?.playable) {
+        return self.upcomingTrack?.playable?.explicit;
       } else {
         return false;
       }
@@ -239,8 +240,8 @@ module.exports = function (self) {
       },
     ],
     callback: function (feedback) {
-      if (self.upcomingTrack) {
-        return self.upcomingTrack.playable.id === feedback.options.track_id;
+      if (self.upcomingTrack?.playable) {
+        return self.upcomingTrack?.playable?.id === feedback.options.track_id;
       } else {
         return false;
       }
@@ -262,9 +263,9 @@ module.exports = function (self) {
       },
     ],
     callback: function (feedback) {
-      if (self.upcomingTrack) {
+      if (self.upcomingTrack?.playable) {
         return (
-          self.upcomingTrack.playable.title === feedback.options.track_title
+          self.upcomingTrack?.playable?.title === feedback.options.track_title
         );
       } else {
         return false;

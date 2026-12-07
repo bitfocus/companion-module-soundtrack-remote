@@ -199,380 +199,30 @@ class SoundtrackInstance extends InstanceBase {
             });
             for await (const result of playbackSubscription) {
               this.log("debug", JSON.stringify(result));
-              if (
-                result?.data?.playbackUpdate?.playback != undefined &&
-                result.data.playbackUpdate.playback.soundZone ===
-                  this.config.zone_id
-              ) {
-                let variableVals = {};
-                // playback state
-                variableVals["playback_state"] =
-                  result.data.playbackUpdate.playback.state;
-                variableVals["playback_volume"] =
-                  result.data.playbackUpdate.playback.volume;
-                variableVals["playback_progress_s"] = Math.floor(
-                  result.data.playbackUpdate.playback.progress.progressMs / 1000
-                );
-                variableVals["playback_progress_mm_ss"] = this.mmssFromSeconds(
-                  Math.floor(
-                    result.data.playbackUpdate.playback.progress.progressMs /
-                      1000
-                  )
-                );
-                variableVals["playback_progress_hh_mm_ss"] =
-                  this.hhmmssFromSeconds(
-                    Math.floor(
-                      result.data.playbackUpdate.playback.progress.progressMs /
-                        1000
-                    )
+              const playback = result?.data?.playbackUpdate?.playback;
+              if (playback && playback.soundZone === this.config.zone_id) {
+                try {
+                  this.handlePlaybackUpdate(playback);
+                } catch (error) {
+                  this.log(
+                    "error",
+                    "Error handling playback update: " +
+                      (error?.stack || error)
                   );
-                variableVals["playback_mode"] =
-                  result.data.playbackUpdate.playback.playbackMode;
-                if (this.playback !== result.data.playbackUpdate.playback) {
-                  this.playback = result.data.playbackUpdate.playback;
-                  this.checkFeedbacks("playback_state", "playback_mode");
                 }
-
-                if (result.data.playbackUpdate.playback.state != "playing") {
-                  this.log("debug", "Not playing, Clearing progress interval");
-                  clearInterval(this.pollTimer);
-                }
-                // current track
-                if (result.data.playbackUpdate.playback.current) {
-                  if (
-                    this.currentTrack !==
-                    result.data.playbackUpdate.playback.current
-                  ) {
-                    this.currentTrack =
-                      result.data.playbackUpdate.playback.current;
-                    this.checkFeedbacks(
-                      "playback_source_type",
-                      "playback_source_playlist",
-                      "playback_source_schedule",
-                      "current_track_explicit",
-                      "current_track_id",
-                      "current_track_title"
-                    );
-                  }
-                  if (result.data.playbackUpdate.playback.state === "playing") {
-                    this.log("debug", "Playing, Setting progress interval");
-                    this.progressS = Math.floor(
-                      result.data.playbackUpdate.playback.progress.progressMs /
-                        1000
-                    );
-                    this.lastUpdate = new Date();
-                    this.durationS = Math.floor(
-                      result.data.playbackUpdate.playback.current.playable
-                        .durationMs / 1000
-                    );
-                    if (this.pollTimer) {
-                      clearInterval(this.pollTimer);
-                    }
-                    this.pollTimer = setInterval(
-                      this.calculateProgress.bind(this),
-                      1000
-                    );
-                  } else {
-                    this.setProgressVars(
-                      Math.floor(
-                        result.data.playbackUpdate.playback.progress
-                          .progressMs / 1000
-                      ),
-                      Math.floor(
-                        result.data.playbackUpdate.playback.current.playable
-                          .durationMs / 1000
-                      )
-                    );
-                  }
-                  variableVals["current_track_start"] =
-                    result.data.playbackUpdate.playback.current.start;
-                  variableVals["current_track_id"] =
-                    result.data.playbackUpdate.playback.current.playable.id;
-                  variableVals["current_track_title"] =
-                    result.data.playbackUpdate.playback.current.playable.title;
-                  variableVals["current_track_version"] =
-                    result.data.playbackUpdate.playback.current.playable.version;
-                  variableVals["current_track_duration_s"] = Math.floor(
-                    result.data.playbackUpdate.playback.current.playable
-                      .durationMs / 1000
-                  );
-                  variableVals["current_track_duration_mm_ss"] =
-                    this.mmssFromSeconds(
-                      Math.floor(
-                        result.data.playbackUpdate.playback.current.playable
-                          .durationMs / 1000
-                      )
-                    );
-                  variableVals["current_track_duration_hh_mm_ss"] =
-                    this.hhmmssFromSeconds(
-                      Math.floor(
-                        result.data.playbackUpdate.playback.current.playable
-                          .durationMs / 1000
-                      )
-                    );
-                  variableVals["current_track_explicit"] =
-                    result.data.playbackUpdate.playback.current.playable.explicit;
-                  variableVals["current_track_recognizability"] =
-                    result.data.playbackUpdate.playback.current.playable.recognizability;
-                  variableVals["current_track_album_id"] =
-                    result.data.playbackUpdate.playback.current.playable.album.id;
-                  variableVals["current_track_album_title"] =
-                    result.data.playbackUpdate.playback.current.playable.album.title;
-                  let currentArtistIDs = "";
-                  for (
-                    let i = 0;
-                    i <
-                    result.data.playbackUpdate.playback.current.playable.artists
-                      .length;
-                    i++
-                  ) {
-                    currentArtistIDs +=
-                      result.data.playbackUpdate.playback.current.playable
-                        .artists[i].id;
-                    if (
-                      i <
-                      result.data.playbackUpdate.playback.current.playable
-                        .artists.length -
-                        1
-                    ) {
-                      currentArtistIDs += ", ";
-                    }
-                  }
-                  variableVals["current_track_artist_ids"] = currentArtistIDs;
-                  let currentArtistNames = "";
-                  for (
-                    let i = 0;
-                    i <
-                    result.data.playbackUpdate.playback.current.playable.artists
-                      .length;
-                    i++
-                  ) {
-                    currentArtistNames +=
-                      result.data.playbackUpdate.playback.current.playable
-                        .artists[i].name;
-                    if (
-                      i <
-                      result.data.playbackUpdate.playback.current.playable
-                        .artists.length -
-                        1
-                    ) {
-                      currentArtistNames += ", ";
-                    }
-                  }
-                  variableVals["current_track_artist_names"] =
-                    currentArtistNames;
-                  variableVals["current_track_source_type"] =
-                    result.data.playbackUpdate.playback.current.source.__typename;
-                  if (
-                    result.data.playbackUpdate.playback.current.source
-                      .__typename === "Playlist"
-                  ) {
-                    variableVals["current_track_schedule_id"] = undefined;
-                    variableVals["current_track_schedule_title"] = undefined;
-                    variableVals["current_track_schedule_description"] =
-                      undefined;
-                    variableVals["current_track_playlist_id"] =
-                      result.data.playbackUpdate.playback.current.source.id;
-                    variableVals["current_track_playlist_title"] =
-                      result.data.playbackUpdate.playback.current.source.name;
-                    variableVals["current_track_playlist_description"] =
-                      result.data.playbackUpdate.playback.current.source.shortDescription;
-                  } else if (
-                    result.data.playbackUpdate.playback.current.source
-                      .__typename === "ScheduleSource"
-                  ) {
-                    variableVals["current_track_schedule_id"] =
-                      result.data.playbackUpdate.playback.current.source.schedule.id;
-                    variableVals["current_track_schedule_title"] =
-                      result.data.playbackUpdate.playback.current.source.schedule.name;
-                    variableVals["current_track_schedule_description"] =
-                      result.data.playbackUpdate.playback.current.source.schedule.shortDescription;
-                    variableVals["current_track_playlist_id"] =
-                      result.data.playbackUpdate.playback.current.source.playlist.id;
-                    variableVals["current_track_playlist_title"] =
-                      result.data.playbackUpdate.playback.current.source.playlist.name;
-                    variableVals["current_track_playlist_description"] =
-                      result.data.playbackUpdate.playback.current.source.playlist.shortDescription;
-                  }
-                } else {
-                  this.currentTrack = {};
-                  variableVals["current_track_start"] = undefined;
-                  variableVals["current_track_id"] = undefined;
-                  variableVals["current_track_title"] = undefined;
-                  variableVals["current_track_version"] = undefined;
-                  variableVals["current_track_duration_s"] = undefined;
-                  variableVals["current_track_explicit"] = undefined;
-                  variableVals["current_track_recognizability"] = undefined;
-                  variableVals["current_track_album_id"] = undefined;
-                  variableVals["current_track_album_title"] = undefined;
-                  variableVals["current_track_artist_ids"] = undefined;
-                  variableVals["current_track_artists"] = undefined;
-                  variableVals["current_track_source_type"] = undefined;
-                  variableVals["current_track_schedule_id"] = undefined;
-                  variableVals["current_track_schedule_title"] = undefined;
-                  variableVals["current_track_schedule_description"] =
-                    undefined;
-                  variableVals["current_track_playlist_id"] = undefined;
-                  variableVals["current_track_playlist_title"] = undefined;
-                  variableVals["current_track_playlist_description"] =
-                    undefined;
-                }
-
-                // upcoming track
-                if (result.data.playbackUpdate.playback.upcoming[0]) {
-                  if (
-                    this.upcomingTrack !==
-                    result.data.playbackUpdate.playback.upcoming[0]
-                  ) {
-                    this.upcomingTrack =
-                      result.data.playbackUpdate.playback.upcoming[0];
-                    this.checkFeedbacks(
-                      "upcoming_track_explicit",
-                      "upcoming_track_id",
-                      "upcoming_track_title"
-                    );
-                  }
-                  variableVals["upcoming_track_start"] =
-                    result.data.playbackUpdate.playback.upcoming[0].start;
-                  variableVals["upcoming_track_id"] =
-                    result.data.playbackUpdate.playback.upcoming[0].playable.id;
-                  variableVals["upcoming_track_title"] =
-                    result.data.playbackUpdate.playback.upcoming[0].playable.title;
-                  variableVals["upcoming_track_version"] =
-                    result.data.playbackUpdate.playback.upcoming[0].playable.version;
-                  variableVals["upcoming_track_duration_s"] = Math.floor(
-                    result.data.playbackUpdate.playback.upcoming[0].playable
-                      .durationMs / 1000
-                  );
-                  variableVals["upcoming_track_duration_mm_ss"] =
-                    this.mmssFromSeconds(
-                      Math.floor(
-                        result.data.playbackUpdate.playback.upcoming[0].playable
-                          .durationMs / 1000
-                      )
-                    );
-                  variableVals["upcoming_track_duration_hh_mm_ss"] =
-                    this.hhmmssFromSeconds(
-                      Math.floor(
-                        result.data.playbackUpdate.playback.upcoming[0].playable
-                          .durationMs / 1000
-                      )
-                    );
-                  variableVals["upcoming_track_explicit"] =
-                    result.data.playbackUpdate.playback.upcoming[0].playable.explicit;
-                  variableVals["upcoming_track_recognizability"] =
-                    result.data.playbackUpdate.playback.upcoming[0].playable.recognizability;
-                  variableVals["upcoming_track_album_id"] =
-                    result.data.playbackUpdate.playback.upcoming[0].playable.album.id;
-                  variableVals["upcoming_track_album_title"] =
-                    result.data.playbackUpdate.playback.upcoming[0].playable.album.title;
-                  let upcomingArtistIDs = "";
-                  for (
-                    let i = 0;
-                    i <
-                    result.data.playbackUpdate.playback.upcoming[0].playable
-                      .artists.length;
-                    i++
-                  ) {
-                    upcomingArtistIDs +=
-                      result.data.playbackUpdate.playback.upcoming[0].playable
-                        .artists[i].id;
-                    if (
-                      i <
-                      result.data.playbackUpdate.playback.upcoming[0].playable
-                        .artists.length -
-                        1
-                    ) {
-                      upcomingArtistIDs += ", ";
-                    }
-                  }
-                  variableVals["upcoming_track_artist_ids"] = upcomingArtistIDs;
-                  let upcomingArtistNames = "";
-                  for (
-                    let i = 0;
-                    i <
-                    result.data.playbackUpdate.playback.upcoming[0].playable
-                      .artists.length;
-                    i++
-                  ) {
-                    upcomingArtistNames +=
-                      result.data.playbackUpdate.playback.upcoming[0].playable
-                        .artists[i].name;
-                    if (
-                      i <
-                      result.data.playbackUpdate.playback.upcoming[0].playable
-                        .artists.length -
-                        1
-                    ) {
-                      upcomingArtistNames += ", ";
-                    }
-                  }
-                  variableVals["upcoming_track_artist_names"] =
-                    upcomingArtistNames;
-                  variableVals["upcoming_track_source_type"] =
-                    result.data.playbackUpdate.playback.upcoming[0].source.__typename;
-                  if (
-                    result.data.playbackUpdate.playback.upcoming[0].source
-                      .__typename === "Playlist"
-                  ) {
-                    variableVals["upcoming_track_schedule_id"] = undefined;
-                    variableVals["upcoming_track_schedule_title"] = undefined;
-                    variableVals["upcoming_track_schedule_description"] =
-                      undefined;
-                    variableVals["upcoming_track_playlist_id"] =
-                      result.data.playbackUpdate.playback.upcoming[0].source.id;
-                    variableVals["upcoming_track_playlist_title"] =
-                      result.data.playbackUpdate.playback.upcoming[0].source.name;
-                    variableVals["upcoming_track_playlist_description"] =
-                      result.data.playbackUpdate.playback.upcoming[0].source.shortDescription;
-                  } else if (
-                    result.data.playbackUpdate.playback.upcoming[0].source
-                      .__typename === "ScheduleSource"
-                  ) {
-                    variableVals["upcoming_track_schedule_id"] =
-                      result.data.playbackUpdate.playback.upcoming[0].source.schedule.id;
-                    variableVals["upcoming_track_schedule_title"] =
-                      result.data.playbackUpdate.playback.upcoming[0].source.schedule.name;
-                    variableVals["upcoming_track_schedule_description"] =
-                      result.data.playbackUpdate.playback.upcoming[0].source.schedule.shortDescription;
-                    variableVals["upcoming_track_playlist_id"] =
-                      result.data.playbackUpdate.playback.upcoming[0].source.playlist.id;
-                    variableVals["upcoming_track_playlist_title"] =
-                      result.data.playbackUpdate.playback.upcoming[0].source.playlist.name;
-                    variableVals["upcoming_track_playlist_description"] =
-                      result.data.playbackUpdate.playback.upcoming[0].source.playlist.shortDescription;
-                  }
-                } else {
-                  this.upcomingTrack = {};
-                  variableVals["upcoming_track_start"] = undefined;
-                  variableVals["upcoming_track_id"] = undefined;
-                  variableVals["upcoming_track_title"] = undefined;
-                  variableVals["upcoming_track_version"] = undefined;
-                  variableVals["upcoming_track_duration_s"] = undefined;
-                  variableVals["upcoming_track_explicit"] = undefined;
-                  variableVals["upcoming_track_recognizability"] = undefined;
-                  variableVals["upcoming_track_album_id"] = undefined;
-                  variableVals["upcoming_track_album_title"] = undefined;
-                  variableVals["upcoming_track_artist_ids"] = undefined;
-                  variableVals["upcoming_track_artists"] = undefined;
-                  variableVals["upcoming_track_source_type"] = undefined;
-                  variableVals["upcoming_track_schedule_id"] = undefined;
-                  variableVals["upcoming_track_schedule_title"] = undefined;
-                  variableVals["upcoming_track_schedule_description"] =
-                    undefined;
-                  variableVals["upcoming_track_playlist_id"] = undefined;
-                  variableVals["upcoming_track_playlist_title"] = undefined;
-                  variableVals["upcoming_track_playlist_description"] =
-                    undefined;
-                }
-                this.log(
-                  "debug",
-                  "Setting variables: \n" + JSON.stringify(variableVals)
-                );
-                this.setVariableValues(variableVals);
               }
             }
-          })();
+          })().catch((error) => {
+            this.log(
+              "error",
+              "Playback subscription ended with error: " +
+                (error?.message || JSON.stringify(error))
+            );
+            this.updateStatus(
+              InstanceStatus.ConnectionFailure,
+              "Playback subscription failed"
+            );
+          });
         } catch (error) {
           this.log("error", "Error with playback subscription: " + error);
         }
@@ -661,7 +311,13 @@ class SoundtrackInstance extends InstanceBase {
       this.progressS = 0;
       this.durationS = 0;
       this.lastUpdate = new Date();
-      this.init(config);
+      try {
+        await this.init(config);
+      } catch (error) {
+        this.log("error", "Error re-initialising: " + error);
+      }
+    } else {
+      this.config = config;
     }
   }
 
@@ -698,6 +354,108 @@ class SoundtrackInstance extends InstanceBase {
     ];
   }
 
+  // Turn a track entry ("current" or "upcoming[0]") into variable values.
+  // Every field may be null (zone offline, announcement playing, etc.).
+  trackVariables(prefix, track) {
+    const v = {};
+    const playable = track?.playable ?? {};
+    const source = track?.source ?? {};
+    const durationS =
+      typeof playable.durationMs === "number"
+        ? Math.floor(playable.durationMs / 1000)
+        : undefined;
+    const artists = Array.isArray(playable.artists) ? playable.artists : [];
+    v[`${prefix}_start`] = track?.start ?? undefined;
+    v[`${prefix}_id`] = playable.id ?? undefined;
+    v[`${prefix}_title`] = playable.title ?? undefined;
+    v[`${prefix}_version`] = playable.version ?? undefined;
+    v[`${prefix}_duration_s`] = durationS;
+    v[`${prefix}_duration_mm_ss`] =
+      durationS !== undefined ? this.mmssFromSeconds(durationS) : undefined;
+    v[`${prefix}_duration_hh_mm_ss`] =
+      durationS !== undefined ? this.hhmmssFromSeconds(durationS) : undefined;
+    v[`${prefix}_explicit`] = playable.explicit ?? undefined;
+    v[`${prefix}_recognizability`] = playable.recognizability ?? undefined;
+    v[`${prefix}_album_id`] = playable.album?.id ?? undefined;
+    v[`${prefix}_album_title`] = playable.album?.title ?? undefined;
+    v[`${prefix}_artist_ids`] = track
+      ? artists.map((a) => a?.id).join(", ")
+      : undefined;
+    v[`${prefix}_artist_names`] = track
+      ? artists.map((a) => a?.name).join(", ")
+      : undefined;
+    v[`${prefix}_source_type`] = source.__typename ?? undefined;
+    v[`${prefix}_schedule_id`] = undefined;
+    v[`${prefix}_schedule_title`] = undefined;
+    v[`${prefix}_schedule_description`] = undefined;
+    v[`${prefix}_playlist_id`] = undefined;
+    v[`${prefix}_playlist_title`] = undefined;
+    v[`${prefix}_playlist_description`] = undefined;
+    if (source.__typename === "Playlist") {
+      v[`${prefix}_playlist_id`] = source.id;
+      v[`${prefix}_playlist_title`] = source.name;
+      v[`${prefix}_playlist_description`] = source.shortDescription;
+    } else if (source.__typename === "ScheduleSource") {
+      v[`${prefix}_schedule_id`] = source.schedule?.id;
+      v[`${prefix}_schedule_title`] = source.schedule?.name;
+      v[`${prefix}_schedule_description`] = source.schedule?.shortDescription;
+      v[`${prefix}_playlist_id`] = source.playlist?.id;
+      v[`${prefix}_playlist_title`] = source.playlist?.name;
+      v[`${prefix}_playlist_description`] = source.playlist?.shortDescription;
+    }
+    return v;
+  }
+
+  handlePlaybackUpdate(playback) {
+    const progressMs = playback.progress?.progressMs;
+    const progressS =
+      typeof progressMs === "number" ? Math.floor(progressMs / 1000) : 0;
+    const current = playback.current ?? null;
+    const upcoming = Array.isArray(playback.upcoming)
+      ? playback.upcoming[0] ?? null
+      : null;
+    const durationMs = current?.playable?.durationMs;
+    const durationS =
+      typeof durationMs === "number" ? Math.floor(durationMs / 1000) : 0;
+
+    let variableVals = {
+      playback_state: playback.state,
+      playback_volume: playback.volume ?? undefined,
+      playback_progress_s: progressS,
+      playback_progress_mm_ss: this.mmssFromSeconds(progressS),
+      playback_progress_hh_mm_ss: this.hhmmssFromSeconds(progressS),
+      playback_mode: playback.playbackMode,
+    };
+
+    this.playback = playback;
+    this.currentTrack = current ?? {};
+    this.upcomingTrack = upcoming ?? {};
+
+    if (playback.state === "playing" && current) {
+      this.log("debug", "Playing, Setting progress interval");
+      this.progressS = progressS;
+      this.durationS = durationS;
+      this.lastUpdate = new Date();
+      if (this.pollTimer) clearInterval(this.pollTimer);
+      this.pollTimer = setInterval(this.calculateProgress.bind(this), 1000);
+    } else {
+      this.log("debug", "Not playing, Clearing progress interval");
+      if (this.pollTimer) clearInterval(this.pollTimer);
+      this.pollTimer = null;
+      if (current) this.setProgressVars(progressS, durationS);
+    }
+
+    Object.assign(
+      variableVals,
+      this.trackVariables("current_track", current),
+      this.trackVariables("upcoming_track", upcoming)
+    );
+
+    this.log("debug", "Setting variables: \n" + JSON.stringify(variableVals));
+    this.setVariableValues(variableVals);
+    this.checkFeedbacks();
+  }
+
   mmssFromSeconds(seconds) {
     let minutes = Math.floor(seconds / 60);
     let remainingSeconds = seconds % 60;
@@ -717,11 +475,13 @@ class SoundtrackInstance extends InstanceBase {
     this.log("debug", "Getting library");
     if (this.client) {
       // get account from soundzone
+      let accountID = null;
+      let res;
       try {
-        let res = await this.client.request(
+        res = await this.client.request(
           `query { soundZone(id: "${this.config.zone_id}") { account { id } } }`
         );
-        let accountID = res.soundZone.account.id;
+        accountID = res.soundZone.account.id;
         this.log("debug", "Account ID: " + accountID);
         // get library from account
         res = await this.client.request(
@@ -767,7 +527,7 @@ class SoundtrackInstance extends InstanceBase {
         this.schedules = [];
       }
 
-      try {
+      if (accountID) try {
         // get account announcements
         res = await this.client.request(
           `query { 
@@ -825,18 +585,13 @@ class SoundtrackInstance extends InstanceBase {
     variableVals["playback_progress_mm_ss"] = this.mmssFromSeconds(progressS);
     variableVals["playback_progress_hh_mm_ss"] =
       this.hhmmssFromSeconds(progressS);
-    variableVals["playback_progress_percent"] = Math.floor(
-      (progressS / durationS) * 100
-    );
-    variableVals["playback_remaining_s"] = durationS - progressS;
-    variableVals["playback_remaining_mm_ss"] = this.mmssFromSeconds(
-      durationS - progressS
-    );
-    variableVals["playback_remaining_hh_mm_ss"] = this.hhmmssFromSeconds(
-      durationS - progressS
-    );
-    variableVals["playback_remaining_percent"] =
-      100 - Math.floor((progressS / durationS) * 100);
+    const pct = durationS > 0 ? Math.floor((progressS / durationS) * 100) : 0;
+    variableVals["playback_progress_percent"] = pct;
+    const remaining = Math.max(0, durationS - progressS);
+    variableVals["playback_remaining_s"] = remaining;
+    variableVals["playback_remaining_mm_ss"] = this.mmssFromSeconds(remaining);
+    variableVals["playback_remaining_hh_mm_ss"] = this.hhmmssFromSeconds(remaining);
+    variableVals["playback_remaining_percent"] = 100 - pct;
     this.log("debug", "Setting variables: \n" + JSON.stringify(variableVals));
     this.setVariableValues(variableVals);
   }
