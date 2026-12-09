@@ -15,85 +15,13 @@ const soundtrackHTTPURL = "https://api.soundtrackyourbrand.com/v2";
 const soundtrackWSURL =
   "wss://api.soundtrackyourbrand.com/v2/graphql-transport-ws";
 
-class SoundtrackInstance extends InstanceBase {
-  constructor(internal) {
-    super(internal);
-    this.wsClient = null;
-    this.client = null;
-    this.pollTimer = null;
-    this.zones = [];
-    this.playlists = [];
-    this.schedules = [];
-    this.playback = {};
-    this.currentTrack = {};
-    this.upcomingTrack = {};
-    this.progressS = 0;
-    this.durationS = 0;
-    this.lastUpdate = new Date();
-    this.supportsAnnouncements = false;
-  }
+const KEEPALIVE_MS = 20000; // ping Soundtrack every 20s
+const PONG_TIMEOUT_MS = 10000; // treat the socket as dead after 10s without pong
+const MAX_RETRY_WAIT_MS = 60000; // cap reconnect backoff at 1 minute
 
-  async init(config) {
-    this.config = config;
-
-    if (this.pollTimer) {
-      clearInterval(this.pollTimer);
-    }
-
-    if (this.client) {
-      this.client = null;
-    }
-
-    if (this.wsClient) {
-      this.wsClient.dispose();
-      this.wsClient = null;
-    }
-
-    if (this.config.api_key && this.config.api_key !== "") {
-      // Setup HTTP GraphQL client for mutations
-      this.client = new GraphQLClient(soundtrackHTTPURL, {
-        headers: { authorization: `Basic ${this.config.api_key}` },
-      });
-      this.log("debug", "client created");
-
-      // Setup WebSocket client for subscriptions
-      this.wsClient = createClient({
-        url: soundtrackWSURL,
-        webSocketImpl: WebSocket,
-        connectionParams: {
-          Authorization: `Basic ${this.config.api_key}`,
-        },
-      });
-
-      if (this.config.zone_id && this.config.zone_id !== "") {
-        this.wsClient.on("connected", () => {
-          this.log("debug", "WebSocket connected");
-          this.updateStatus(InstanceStatus.Ok);
-        });
-
-        this.wsClient.on("error", (error) => {
-          this.log("error", JSON.stringify(error));
-          this.updateStatus(
-            InstanceStatus.ConnectionFailure,
-            "Error with WebSocket connection"
-          );
-        });
-
-        this.wsClient.on("closed", (error) => {
-          this.log("debug", "WebSocket connection closed");
-          this.updateStatus(
-            InstanceStatus.ConnectionFailure,
-            "WebSocket connection closed"
-          );
-        });
-
-        // Subscribe to playback updates
-        try {
-          (async () => {
-            const playbackSubscription = this.wsClient.iterate({
-              query: `subscription playbackUpdate {
+const playbackQuery = (zoneId) => `subscription playbackUpdate {
                 playbackUpdate(
-                  input: {soundZone: "${this.config.zone_id}"}
+                  input: {soundZone: "${zoneId}"}
                 ) {
                   playback {
                   soundZone
@@ -195,40 +123,53 @@ class SoundtrackInstance extends InstanceBase {
                     }
                   }
                 }
-              }`,
-            });
-            for await (const result of playbackSubscription) {
-              this.log("debug", JSON.stringify(result));
-              const playback = result?.data?.playbackUpdate?.playback;
-              if (playback && playback.soundZone === this.config.zone_id) {
-                try {
-                  this.handlePlaybackUpdate(playback);
-                } catch (error) {
-                  this.log(
-                    "error",
-                    "Error handling playback update: " +
-                      (error?.stack || error)
-                  );
-                }
-              }
-            }
-          })().catch((error) => {
-            this.log(
-              "error",
-              "Playback subscription ended with error: " +
-                (error?.message || JSON.stringify(error))
-            );
-            this.updateStatus(
-              InstanceStatus.ConnectionFailure,
-              "Playback subscription failed"
-            );
-          });
-        } catch (error) {
-          this.log("error", "Error with playback subscription: " + error);
-        }
+}`;
+
+class SoundtrackInstance extends InstanceBase {
+  constructor(internal) {
+    super(internal);
+    this.wsClient = null;
+    this.subscriptionGeneration = 0;
+    this.pongTimeout = null;
+    this.client = null;
+    this.pollTimer = null;
+    this.zones = [];
+    this.playlists = [];
+    this.schedules = [];
+    this.playback = {};
+    this.currentTrack = {};
+    this.upcomingTrack = {};
+    this.progressS = 0;
+    this.durationS = 0;
+    this.lastUpdate = new Date();
+    this.supportsAnnouncements = false;
+  }
+
+  async init(config) {
+    this.config = config;
+
+    if (this.pollTimer) {
+      clearInterval(this.pollTimer);
+    }
+
+    if (this.client) {
+      this.client = null;
+    }
+
+    this.stopPlaybackSubscription();
+
+    if (this.config.api_key && this.config.api_key !== "") {
+      // Setup HTTP GraphQL client for mutations
+      this.client = new GraphQLClient(soundtrackHTTPURL, {
+        headers: { authorization: `Basic ${this.config.api_key}` },
+      });
+      this.log("debug", "client created");
+
+      if (this.config.zone_id && this.config.zone_id !== "") {
+        this.startPlaybackSubscription();
         this.getLibrary(); // also updates actions and feedbacks
         this.updateVariables(); // export variables
-        this.updateStatus(InstanceStatus.Ok);
+        this.updateStatus(InstanceStatus.Connecting);
       } else {
         this.updateStatus(
           InstanceStatus.BadConfig,
@@ -284,10 +225,7 @@ class SoundtrackInstance extends InstanceBase {
     if (this.pollTimer) {
       clearInterval(this.pollTimer);
     }
-    if (this.wsClient) {
-      this.wsClient.dispose();
-      this.wsClient = null;
-    }
+    this.stopPlaybackSubscription();
     if (this.client) {
       this.client = null;
     }
@@ -352,6 +290,155 @@ class SoundtrackInstance extends InstanceBase {
           "Select the zone (save config with a valid API key to populate this list)",
       },
     ];
+  }
+
+  // Stop the WebSocket and any running resubscribe loop.
+  stopPlaybackSubscription() {
+    this.subscriptionGeneration = (this.subscriptionGeneration || 0) + 1;
+    if (this.pongTimeout) {
+      clearTimeout(this.pongTimeout);
+      this.pongTimeout = null;
+    }
+    if (this.wsClient) {
+      try {
+        this.wsClient.dispose();
+      } catch (error) {
+        this.log("debug", "Error disposing WebSocket: " + error);
+      }
+      this.wsClient = null;
+    }
+  }
+
+  // Open the WebSocket and keep the playback subscription alive for as long
+  // as this module instance runs. The connection is re-established forever
+  // with backoff, a missing pong closes a silently dead socket, and the
+  // subscription is restarted if the server ends it or it errors.
+  startPlaybackSubscription() {
+    this.stopPlaybackSubscription();
+    const generation = this.subscriptionGeneration;
+    const isCurrent = () => generation === this.subscriptionGeneration;
+    const apiKey = this.config.api_key;
+    const zoneId = this.config.zone_id;
+
+    let activeSocket = null;
+    const wsClient = createClient({
+      url: soundtrackWSURL,
+      webSocketImpl: WebSocket,
+      connectionParams: {
+        Authorization: `Basic ${apiKey}`,
+      },
+      lazy: false,
+      keepAlive: KEEPALIVE_MS,
+      retryAttempts: Infinity,
+      shouldRetry: () => true,
+      retryWait: async (retries) => {
+        const wait = Math.min(1000 * 2 ** retries, MAX_RETRY_WAIT_MS);
+        await new Promise((resolve) =>
+          setTimeout(resolve, wait + Math.random() * 1000)
+        );
+      },
+      on: {
+        opened: (socket) => {
+          activeSocket = socket;
+        },
+        connected: () => {
+          if (!isCurrent()) return;
+          this.log("info", "WebSocket connected");
+          this.updateStatus(InstanceStatus.Ok);
+        },
+        ping: (received) => {
+          if (received || !activeSocket) return;
+          // We sent a ping; if no pong arrives the socket is dead.
+          if (this.pongTimeout) clearTimeout(this.pongTimeout);
+          this.pongTimeout = setTimeout(() => {
+            if (activeSocket && activeSocket.readyState === WebSocket.OPEN) {
+              this.log("warn", "No pong from Soundtrack, reconnecting");
+              activeSocket.close(4408, "Request Timeout");
+            }
+          }, PONG_TIMEOUT_MS);
+        },
+        pong: (received) => {
+          if (received && this.pongTimeout) {
+            clearTimeout(this.pongTimeout);
+            this.pongTimeout = null;
+          }
+        },
+        closed: (event) => {
+          activeSocket = null;
+          if (this.pongTimeout) {
+            clearTimeout(this.pongTimeout);
+            this.pongTimeout = null;
+          }
+          if (!isCurrent()) return;
+          this.log(
+            "warn",
+            `WebSocket closed (${event?.code ?? "?"} ${
+              event?.reason || ""
+            }), reconnecting`
+          );
+          this.updateStatus(
+            InstanceStatus.Connecting,
+            "WebSocket closed, reconnecting"
+          );
+        },
+        error: (error) => {
+          if (!isCurrent()) return;
+          this.log(
+            "warn",
+            "WebSocket error: " + (error?.message || JSON.stringify(error))
+          );
+        },
+      },
+    });
+    this.wsClient = wsClient;
+
+    (async () => {
+      let failures = 0;
+      while (isCurrent()) {
+        try {
+          const subscription = wsClient.iterate({ query: playbackQuery(zoneId) });
+          for await (const result of subscription) {
+            if (!isCurrent()) break;
+            failures = 0;
+            this.log("debug", JSON.stringify(result));
+            if (result?.errors) {
+              this.log(
+                "warn",
+                "Playback subscription error: " + JSON.stringify(result.errors)
+              );
+            }
+            const playback = result?.data?.playbackUpdate?.playback;
+            if (playback && playback.soundZone === zoneId) {
+              try {
+                this.handlePlaybackUpdate(playback);
+              } catch (error) {
+                this.log(
+                  "error",
+                  "Error handling playback update: " + (error?.stack || error)
+                );
+              }
+            }
+          }
+          if (!isCurrent()) break;
+          this.log("warn", "Playback subscription ended, resubscribing");
+        } catch (error) {
+          if (!isCurrent()) break;
+          failures++;
+          const message = Array.isArray(error)
+            ? JSON.stringify(error)
+            : error?.message || error?.reason || JSON.stringify(error);
+          this.log("error", "Playback subscription failed: " + message);
+          this.updateStatus(
+            InstanceStatus.ConnectionFailure,
+            "Playback subscription failed, retrying"
+          );
+        }
+        const wait = Math.min(2000 * 2 ** failures, MAX_RETRY_WAIT_MS);
+        await new Promise((resolve) => setTimeout(resolve, wait));
+      }
+    })().catch((error) => {
+      this.log("error", "Playback subscription loop stopped: " + error);
+    });
   }
 
   // Turn a track entry ("current" or "upcoming[0]") into variable values.
