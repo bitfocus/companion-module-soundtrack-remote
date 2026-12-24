@@ -1,10 +1,10 @@
-const { test, afterEach } = require('node:test')
-const assert = require('node:assert/strict')
-const http = require('node:http')
-const { once } = require('node:events')
-const { setTimeout: sleep } = require('node:timers/promises')
-const { WebSocketServer } = require('ws')
-const SoundtrackInstance = require('../src/main.js')
+import { test, afterEach } from 'node:test'
+import assert from 'node:assert/strict'
+import http from 'node:http'
+import { once } from 'node:events'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { WebSocketServer } from 'ws'
+import { Module as SoundtrackInstance, assertDefinitionsAreValid, startModule } from './companion-host.mjs'
 
 const cleanups = []
 afterEach(async () => {
@@ -72,6 +72,7 @@ async function fakeSoundtrack({ libraryFails = false } = {}) {
 			if (message.type === 'ping') socket.send(JSON.stringify({ type: 'pong' }))
 			if (message.type === 'subscribe') {
 				api.subscriptions++
+				api.subscriptionId = message.id
 				const payload = { data: { playbackUpdate: { playback } } }
 				socket.send(JSON.stringify({ id: message.id, type: 'next', payload }))
 			}
@@ -248,4 +249,57 @@ test('saved volumes and track indexes become numbers or expressions', () => {
 	assert.deepEqual(actions[4].options.sourceTrackIndex, value(0))
 	assert.deepEqual(actions[5].options, { source: value('$(custom:source)'), sourceTrackIndex: value(4) })
 	assert.deepEqual(actions[6].options, { playlist: value('p1') })
+})
+
+// Start the module as Companion does, with a config saved by the given version
+async function startSaved(saved) {
+	const api = await fakeSoundtrack()
+	const t = await startModule(saved)
+	cleanups.push(() => t.destroy())
+	await waitFor(() => t.variables.playback_state && Object.keys(t.presets).length > 0, 'playback and the library')
+	return { api, t }
+}
+const current = { config: { zone_id: 'zone1' }, secrets: { api_key: 'key' } }
+
+test('a config from before v2.2.0 connects without entering the API key again', async () => {
+	const { t } = await startSaved({ config: { api_key: 'key', zone_id: 'zone1' }, upgradeIndex: -1 })
+	assert.equal(t.status(), 'ok')
+	assert.deepEqual([t.config, t.secrets], [{ zone_id: 'zone1' }, { api_key: 'key' }])
+})
+
+test('Companion accepts every default and preset', async () => {
+	const { t } = await startSaved(current)
+	await assertDefinitionsAreValid(t)
+})
+
+test('buttons saved by older versions still work', async () => {
+	const { api, t } = await startSaved(current)
+	const check = async (actionId, options, expected, context) => {
+		await t.runSaved(actionId, options, context)
+		assert.match(api.mutations.at(-1), expected, JSON.stringify(options))
+	}
+	await check('set_volume', { volume: '8' }, /volume: 8\}/)
+	await check('set_volume', { volume: '99' }, /volume: 16\}/)
+	await check('set_volume', { volume: '$(custom:volume)' }, /volume: 8\}/, {
+		expressions: { '$(custom:volume)': '8.4' },
+	})
+	// The saved playlist isn't in the library any more
+	await check('assign_playlist', { playlist: 'old', immediate: true }, /source: "old", immediate: true\}/)
+	const track = { playlist: 'old', immediate: true, sourceTrackIndex: '' }
+	await check('assign_playlist', { ...track, setTrackIndex: false }, /immediate: true\}/)
+	await check('assign_playlist', { ...track, setTrackIndex: true, sourceTrackIndex: '4' }, /sourceTrackIndex: 4\}/)
+	await check('play_announcement', { announcement: 'old', immediate: false }, /tracks: \["old"\]/)
+	// These never worked, and Companion now says why on the button
+	const empty = { expressions: { 'parseVariables("")': '' } }
+	await assert.rejects(t.runSaved('set_volume', { volume: '' }, empty), /Companion refuses set_volume/)
+	await assert.rejects(t.runSaved('assign_playlist', { playlist: '', immediate: false }), /Companion refuses/)
+})
+
+test('buttons light up when playback changes', async () => {
+	const { api, t } = await startSaved(current)
+	const paused = await t.feedback('playback_state', { state: 'paused' })
+	assert.equal(paused(), false)
+	const payload = { data: { playbackUpdate: { playback: { ...playback, state: 'paused' } } } }
+	api.sockets[0].send(JSON.stringify({ id: api.subscriptionId, type: 'next', payload }))
+	await waitFor(() => paused() === true, 'the feedback')
 })
