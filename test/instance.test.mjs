@@ -5,6 +5,7 @@ import { once } from 'node:events'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { WebSocketServer } from 'ws'
 import { Module as SoundtrackInstance, assertDefinitionsAreValid, startModule } from './companion-host.mjs'
+import { badNetwork } from './bad-network.mjs'
 
 const cleanups = []
 afterEach(async () => {
@@ -302,4 +303,53 @@ test('buttons light up when playback changes', async () => {
 	const payload = { data: { playbackUpdate: { playback: { ...playback, state: 'paused' } } } }
 	api.sockets[0].send(JSON.stringify({ id: api.subscriptionId, type: 'next', payload }))
 	await waitFor(() => paused() === true, 'the feedback')
+})
+
+// Put a network that can fail in front of the fake API, with short timeouts
+async function failingNetwork() {
+	const { ENDPOINTS, TIMING } = SoundtrackInstance
+	const timing = { ...TIMING }
+	Object.assign(TIMING, {
+		keepAliveMs: 200,
+		pongTimeoutMs: 200,
+		connectTimeoutMs: 300,
+		closeTimeoutMs: 300,
+		requestTimeoutMs: 300,
+	})
+	cleanups.push(() => Object.assign(TIMING, timing))
+	const network = await badNetwork(Number(new URL(ENDPOINTS.http).port))
+	cleanups.push(() => network.close())
+	ENDPOINTS.http = `http://127.0.0.1:${network.port}/v2`
+	ENDPOINTS.ws = `ws://127.0.0.1:${network.port}/v2`
+	return network
+}
+
+test('it recovers after the network fails without closing the connection', async () => {
+	const api = await fakeSoundtrack()
+	const network = await failingNetwork()
+	const t = await connect()
+	network.freeze()
+	await waitFor(() => t.statuses.at(-1) === 'connecting', 'the outage')
+	await assert.rejects(t.run('play'), /timeout/)
+	const opened = network.opened
+	await waitFor(() => network.opened >= opened + 2, 'more than one attempt')
+	network.restore()
+	for (let i = 0; i < 3 && t.statuses.at(-1) !== 'ok'; i++) {
+		await waitFor(() => t.statuses.at(-1) === 'ok', 'recovery').catch(() => {})
+	}
+	await waitFor(() => api.subscriptions === 2, 'the new subscription')
+	assert.equal(t.statuses.at(-1), 'ok')
+})
+
+test('starting during an outage does not hang, and connects once it ends', async () => {
+	const api = await fakeSoundtrack()
+	const network = await failingNetwork()
+	network.freeze()
+	const t = createInstance()
+	const started = Date.now()
+	await t.instance.init({ zone_id: 'zone1' }, false, { api_key: 'key' })
+	assert.ok(Date.now() - started < 2000)
+	network.restore()
+	await waitFor(() => api.subscriptions === 1, 'the subscription')
+	await waitFor(() => t.statuses.at(-1) === 'ok', 'connection')
 })
