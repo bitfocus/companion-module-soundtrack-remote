@@ -1,4 +1,4 @@
-const { InstanceBase, runEntrypoint, InstanceStatus } = require('@companion-module/base')
+const { InstanceBase, InstanceStatus } = require('@companion-module/base')
 const { GraphQLClient } = require('graphql-request')
 const WebSocket = require('ws')
 const { createClient } = require('graphql-ws')
@@ -9,10 +9,18 @@ const UpdateFeedbacks = require('./feedbacks')
 const UpdatePresets = require('./presets')
 const { gqlString } = require('./util')
 
-const soundtrackHTTPURL = 'https://api.soundtrackyourbrand.com/v2'
-const soundtrackWSURL = 'wss://api.soundtrackyourbrand.com/v2/graphql-transport-ws'
-const keepAliveMs = 15000
-const pongTimeoutMs = 5000
+const ENDPOINTS = {
+	http: 'https://api.soundtrackyourbrand.com/v2',
+	ws: 'wss://api.soundtrackyourbrand.com/v2/graphql-transport-ws',
+}
+const TIMING = {
+	keepAliveMs: 15000,
+	pongTimeoutMs: 5000,
+	// Give up on a connection attempt or a request that gets no answer, instead of waiting on a dead network
+	connectTimeoutMs: 15000,
+	closeTimeoutMs: 5000,
+	requestTimeoutMs: 30000,
+}
 const maxRetryDelayMs = 30000
 const restartDelayMs = 60000
 const resubscribeDelayMs = 2000
@@ -73,6 +81,13 @@ function isAuthFailure(event) {
 	return event?.code === 4403 || /^Unexpected server response: 40[13]$/.test(event?.message ?? '')
 }
 
+// graphql-ws can't pass options to the WebSocket itself
+class TimedWebSocket extends WebSocket {
+	constructor(url, protocols) {
+		super(url, protocols, { handshakeTimeout: TIMING.connectTimeoutMs, closeTimeout: TIMING.closeTimeoutMs })
+	}
+}
+
 class SoundtrackInstance extends InstanceBase {
 	constructor(internal) {
 		super(internal)
@@ -124,8 +139,9 @@ class SoundtrackInstance extends InstanceBase {
 		}
 
 		// HTTP GraphQL client for queries and mutations
-		this.client = new GraphQLClient(soundtrackHTTPURL, {
+		this.client = new GraphQLClient(ENDPOINTS.http, {
 			headers: { authorization: `Basic ${apiKey}` },
+			fetch: (url, options) => fetch(url, { ...options, signal: AbortSignal.timeout(TIMING.requestTimeoutMs) }),
 		})
 
 		// Keep the zone dropdown populated whenever an API key is set
@@ -149,13 +165,14 @@ class SoundtrackInstance extends InstanceBase {
 		// WebSocket client for subscriptions
 		let activeSocket = null
 		const wsClient = createClient({
-			url: soundtrackWSURL,
-			webSocketImpl: WebSocket,
+			url: ENDPOINTS.ws,
+			webSocketImpl: TimedWebSocket,
+			connectionAckWaitTimeout: TIMING.connectTimeoutMs,
 			connectionParams: {
 				Authorization: `Basic ${apiKey}`,
 			},
 			// Ping the server so a silently dropped connection is noticed and re-established
-			keepAlive: keepAliveMs,
+			keepAlive: TIMING.keepAliveMs,
 			retryAttempts: Infinity,
 			// graphql-ws gives up on network errors (refused connection, DNS failure) by default, so retry those
 			// too. A refused key is fatal so the status says so and the restart takes over
@@ -176,7 +193,7 @@ class SoundtrackInstance extends InstanceBase {
 							// graphql-ws retries the abnormal close and resubscribes
 							activeSocket.terminate()
 						}
-					}, pongTimeoutMs)
+					}, TIMING.pongTimeoutMs)
 				},
 				pong: (received) => {
 					if (received && this.wsClient === wsClient) clearTimeout(this.pongTimer)
@@ -510,7 +527,7 @@ class SoundtrackInstance extends InstanceBase {
 		this.updateActions()
 		this.updateFeedbacks()
 		this.updatePresets()
-		this.checkFeedbacks()
+		this.checkAllFeedbacks()
 	}
 
 	async runPlaybackSubscription(wsClient) {
@@ -622,7 +639,7 @@ class SoundtrackInstance extends InstanceBase {
 			this.pollTimer = setInterval(this.calculateProgress.bind(this), 1000)
 		}
 
-		this.checkFeedbacks()
+		this.checkAllFeedbacks()
 	}
 
 	stopProgressTimer() {
@@ -671,4 +688,7 @@ class SoundtrackInstance extends InstanceBase {
 	}
 }
 
-runEntrypoint(SoundtrackInstance, UpgradeScripts)
+module.exports = SoundtrackInstance
+module.exports.ENDPOINTS = ENDPOINTS
+module.exports.TIMING = TIMING
+module.exports.UpgradeScripts = UpgradeScripts

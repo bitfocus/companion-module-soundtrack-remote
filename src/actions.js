@@ -1,18 +1,18 @@
 const { gqlString } = require('./util')
 
-// Resolve any $(...) variables in a text option
-async function parseText(context, value) {
-	return (await context.parseVariablesInString(String(value ?? ''))).trim()
-}
-
-// Resolve a text option to an integer, or throw if it is not a number
-async function parseInteger(context, value, label) {
-	const text = await parseText(context, value)
-	const number = Number(text)
-	if (text === '' || !Number.isFinite(number)) {
-		throw new Error(`${label} must be a number, got "${text}"`)
+// A dropdown listing items from the library. Companion refuses an action whose saved value isn't an allowed
+// choice, so accept other IDs too: the list is empty until the library loads, or if an outage kept it from loading
+function libraryDropdown(id, label, choices, tooltip) {
+	return {
+		id,
+		type: 'dropdown',
+		label,
+		choices,
+		default: choices[0]?.id ?? '',
+		allowCustom: true,
+		regex: '/\\S/',
+		tooltip,
 	}
-	return Math.round(number)
 }
 
 module.exports = function (self) {
@@ -38,22 +38,23 @@ module.exports = function (self) {
 			label,
 			tooltip,
 			default: false,
+			disableAutoExpression: true,
 		},
 		{
 			id: 'sourceTrackIndex',
-			type: 'textinput',
+			type: 'number',
 			label: 'Track Index',
-			tooltip: 'The index of the track to start playing from (a number or a variable)',
-			default: '0',
-			useVariables: true,
+			tooltip: 'The index of the track to start playing from',
+			default: 0,
+			min: 0,
+			max: 100000,
+			clampValues: true,
+			asInteger: true,
 			isVisibleExpression: '$(options:setTrackIndex)',
 		},
 	]
 
-	const trackIndex = async (event, context) =>
-		event.options.setTrackIndex
-			? Math.max(0, await parseInteger(context, event.options.sourceTrackIndex, 'Track Index'))
-			: undefined
+	const trackIndex = (event) => (event.options.setTrackIndex ? Number(event.options.sourceTrackIndex) : undefined)
 
 	let actions = {
 		play: {
@@ -85,18 +86,20 @@ module.exports = function (self) {
 			description: 'Set the volume of this zone.',
 			options: [
 				{
-					type: 'textinput',
+					type: 'number',
 					id: 'volume',
 					label: 'Volume',
-					default: '10',
-					tooltip: 'Volume level from 0 to 16 (a number or a variable)',
-					required: true,
-					useVariables: true,
+					default: 10,
+					min: 0,
+					max: 16,
+					range: true,
+					clampValues: true,
+					asInteger: true,
+					tooltip: 'Volume level from 0 to 16',
 				},
 			],
-			callback: async (event, context) => {
-				// Clamp volume between 0 and 16
-				const volume = Math.min(16, Math.max(0, await parseInteger(context, event.options.volume, 'Volume')))
+			callback: async (event) => {
+				const volume = Number(event.options.volume)
 				await self.request(`mutation { setVolume(input: {soundZone: ${zone()}, volume: ${volume}}) {status} }`)
 			},
 		},
@@ -108,7 +111,7 @@ module.exports = function (self) {
 					type: 'textinput',
 					id: 'source',
 					label: 'Source ID (schedule, playlist, or station)',
-					required: true,
+					minLength: 1,
 					useVariables: true,
 				},
 				{
@@ -123,23 +126,15 @@ module.exports = function (self) {
 					'Enable setting track index. (Only works for playlists)',
 				),
 			],
-			callback: async (event, context) => {
-				const source = await parseText(context, event.options.source)
-				await assignSource(source, event.options.immediate, await trackIndex(event, context))
+			callback: async (event) => {
+				await assignSource(event.options.source.trim(), event.options.immediate, trackIndex(event))
 			},
 		},
 		assign_playlist: {
 			name: 'Assign Playlist',
 			description: 'Assign a playlist to this zone',
 			options: [
-				{
-					id: 'playlist',
-					type: 'dropdown',
-					label: 'Playlist',
-					choices: self.playlists,
-					default: self.playlists.length > 0 ? self.playlists[0].id : '',
-					tooltip: 'The playlist to assign to this zone',
-				},
+				libraryDropdown('playlist', 'Playlist', self.playlists, 'The playlist to assign to this zone'),
 				{
 					id: 'immediate',
 					type: 'checkbox',
@@ -149,22 +144,15 @@ module.exports = function (self) {
 				},
 				...trackIndexOptions('Set Track Index?', 'Enable setting track index.'),
 			],
-			callback: async (event, context) => {
-				await assignSource(event.options.playlist, event.options.immediate, await trackIndex(event, context))
+			callback: async (event) => {
+				await assignSource(event.options.playlist, event.options.immediate, trackIndex(event))
 			},
 		},
 		assign_schedule: {
 			name: 'Assign Schedule',
 			description: 'Assign a schedule to this zone',
 			options: [
-				{
-					id: 'schedule',
-					type: 'dropdown',
-					label: 'Schedule',
-					choices: self.schedules,
-					default: self.schedules.length > 0 ? self.schedules[0].id : '',
-					tooltip: 'The schedule to assign to this zone',
-				},
+				libraryDropdown('schedule', 'Schedule', self.schedules, 'The schedule to assign to this zone'),
 				{
 					id: 'immediate',
 					type: 'checkbox',
@@ -185,7 +173,7 @@ module.exports = function (self) {
 					id: 'track',
 					type: 'textinput',
 					label: 'Track ID',
-					required: true,
+					minLength: 1,
 					tooltip: 'The track to play in this zone',
 					useVariables: true,
 				},
@@ -197,8 +185,8 @@ module.exports = function (self) {
 					default: false,
 				},
 			],
-			callback: async (event, context) => {
-				await queueTracks(await parseText(context, event.options.track), event.options.immediate)
+			callback: async (event) => {
+				await queueTracks(event.options.track.trim(), event.options.immediate)
 			},
 		},
 		// Always defined so saved buttons resolve before the library has loaded
@@ -206,14 +194,7 @@ module.exports = function (self) {
 			name: 'Play/Queue Announcement',
 			description: 'Play/Queue an announcement in this zone',
 			options: [
-				{
-					id: 'announcement',
-					type: 'dropdown',
-					label: 'Announcement',
-					choices: self.announcements,
-					default: self.announcements.length > 0 ? self.announcements[0].id : '',
-					tooltip: 'The announcement to play in this zone',
-				},
+				libraryDropdown('announcement', 'Announcement', self.announcements, 'The announcement to play in this zone'),
 				{
 					id: 'immediate',
 					type: 'checkbox',

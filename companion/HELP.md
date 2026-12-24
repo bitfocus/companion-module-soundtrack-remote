@@ -4,6 +4,8 @@ Control a [Soundtrack Your Brand](https://www.soundtrackyourbrand.com) sound zon
 
 ## Setup
 
+Requires Companion 4.3 or later.
+
 1. Get an API key from Soundtrack by filling out [their API application form](https://www.soundtrackyourbrand.com/our-api/apply).
 2. Add the connection, paste the key into **API Key** and save. The key is stored as a connection secret and hidden in the UI.
 3. The **Zone ID** dropdown now lists every zone the key can access. Pick one and save again.
@@ -24,19 +26,21 @@ If you change the API key, the selected zone is kept. If that zone is not availa
 
 ## Actions
 
-| Action                  | Notes                                                                                       |
-| ----------------------- | ------------------------------------------------------------------------------------------- |
-| Play                    | Resume playback                                                                             |
-| Pause                   | Pause playback                                                                              |
-| Skip Track              | Skip to the next track                                                                      |
-| Set Volume              | 0–16. Accepts a number or a variable                                                        |
-| Assign Playlist         | Choose from your library. Optionally play immediately and start at a track index            |
-| Assign Schedule         | Choose from your library. Optionally play immediately                                       |
-| Assign source by ID     | Any playlist, schedule or station ID. Accepts variables; optional track index for playlists |
-| Play/Queue Track        | A track ID. Accepts variables                                                               |
-| Play/Queue Announcement | Choose from your account's announcements (accounts with announcements only)                 |
+| Action                  | Notes                                                                            |
+| ----------------------- | -------------------------------------------------------------------------------- |
+| Play                    | Resume playback                                                                  |
+| Pause                   | Pause playback                                                                   |
+| Skip Track              | Skip to the next track                                                           |
+| Set Volume              | 0–16                                                                             |
+| Assign Playlist         | Choose from your library. Optionally play immediately and start at a track index |
+| Assign Schedule         | Choose from your library. Optionally play immediately                            |
+| Assign source by ID     | Any playlist, schedule or station ID. Optional track index for playlists         |
+| Play/Queue Track        | A track ID                                                                       |
+| Play/Queue Announcement | Choose from your account's announcements (accounts with announcements only)      |
 
-The Volume, Track Index, Source ID and Track ID fields accept variables, for example `$(custom:volume)`.
+To use a variable in a field, switch the field to an expression, for example `$(custom:volume)`. The Source ID and Track ID fields also accept variables as plain text.
+
+The Playlist, Schedule and Announcement dropdowns also accept an ID, typed in or from an expression.
 
 ### Finding source IDs
 
@@ -47,8 +51,8 @@ For "Assign source by ID", open the playlist, station or schedule on the Soundtr
 
 ## Feedbacks
 
-- Change style based on playback state (Offline, Playing, Paused, Unpaired)
-- Change style based on playback mode (Auto, Linear, Shuffle)
+- Change style based on playback state (Offline, Playing, Paused, Unpaired, Not Supported)
+- Change style based on playback mode (Auto, Linear, Shuffle, Smart Shuffle)
 - Change style based on playback source type (Playlist, Schedule, Manually Queued)
 - Change style based on playback source playlist (also matches a playlist played by a schedule)
 - Change style based on playback source schedule
@@ -72,19 +76,19 @@ Variables use the connection's label, for example `$(soundtrack:current_track_ti
 
 ### Playback
 
-| Variable                      | Description                          |
-| ----------------------------- | ------------------------------------ |
-| `playback_state`              | offline, playing, paused or unpaired |
-| `playback_volume`             | Volume, 0–16                         |
-| `playback_mode`               | AUTO, LINEAR or SHUFFLE              |
-| `playback_progress_s`         | Elapsed time in seconds              |
-| `playback_progress_mm_ss`     | Elapsed time as m:ss                 |
-| `playback_progress_hh_mm_ss`  | Elapsed time as h:mm:ss              |
-| `playback_progress_percent`   | Elapsed time as a percentage         |
-| `playback_remaining_s`        | Remaining time in seconds            |
-| `playback_remaining_mm_ss`    | Remaining time as m:ss               |
-| `playback_remaining_hh_mm_ss` | Remaining time as h:mm:ss            |
-| `playback_remaining_percent`  | Remaining time as a percentage       |
+| Variable                      | Description                                         |
+| ----------------------------- | --------------------------------------------------- |
+| `playback_state`              | offline, playing, paused, unpaired or not_supported |
+| `playback_volume`             | Volume, 0–16                                        |
+| `playback_mode`               | AUTO, LINEAR, SHUFFLE or SMART_SHUFFLE              |
+| `playback_progress_s`         | Elapsed time in seconds                             |
+| `playback_progress_mm_ss`     | Elapsed time as m:ss                                |
+| `playback_progress_hh_mm_ss`  | Elapsed time as h:mm:ss                             |
+| `playback_progress_percent`   | Elapsed time as a percentage                        |
+| `playback_remaining_s`        | Remaining time in seconds                           |
+| `playback_remaining_mm_ss`    | Remaining time as m:ss                              |
+| `playback_remaining_hh_mm_ss` | Remaining time as h:mm:ss                           |
+| `playback_remaining_percent`  | Remaining time as a percentage                      |
 
 ### Current and upcoming track
 
