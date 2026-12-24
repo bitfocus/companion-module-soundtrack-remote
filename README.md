@@ -4,6 +4,14 @@ See [HELP.md](./companion/HELP.md) and [LICENSE](./LICENSE)
 
 Controls Soundtrack Your Brand via [their API](https://studio.apollographql.com/public/soundtrack/)
 
+**V3.0.0**
+
+- Requires Companion 4.3 or later (moved to version 2.0 of the Companion module API)
+- Most action and feedback fields can now be expressions
+- Volume and Track Index are now number fields; saved values and variables are converted automatically
+- Adds Smart Shuffle to the playback mode feedback and Not Supported to the playback state feedback
+- Recovers faster from outages and when Soundtrack ends the playback subscription
+
 **V2.2.0**
 
 - Adds presets for transport, now-playing displays, playlists, schedules and announcements

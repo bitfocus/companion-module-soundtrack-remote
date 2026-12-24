@@ -1,4 +1,4 @@
-const { InstanceBase, runEntrypoint, InstanceStatus } = require('@companion-module/base')
+const { InstanceBase, InstanceStatus } = require('@companion-module/base')
 const { GraphQLClient } = require('graphql-request')
 const WebSocket = require('ws')
 const { createClient } = require('graphql-ws')
@@ -9,8 +9,10 @@ const UpdateFeedbacks = require('./feedbacks')
 const UpdatePresets = require('./presets')
 const { gqlString } = require('./util')
 
-const soundtrackHTTPURL = 'https://api.soundtrackyourbrand.com/v2'
-const soundtrackWSURL = 'wss://api.soundtrackyourbrand.com/v2/graphql-transport-ws'
+const ENDPOINTS = {
+	http: 'https://api.soundtrackyourbrand.com/v2',
+	ws: 'wss://api.soundtrackyourbrand.com/v2/graphql-transport-ws',
+}
 const keepAliveMs = 15000
 const pongTimeoutMs = 5000
 const maxRetryDelayMs = 30000
@@ -124,7 +126,7 @@ class SoundtrackInstance extends InstanceBase {
 		}
 
 		// HTTP GraphQL client for queries and mutations
-		this.client = new GraphQLClient(soundtrackHTTPURL, {
+		this.client = new GraphQLClient(ENDPOINTS.http, {
 			headers: { authorization: `Basic ${apiKey}` },
 		})
 
@@ -149,7 +151,7 @@ class SoundtrackInstance extends InstanceBase {
 		// WebSocket client for subscriptions
 		let activeSocket = null
 		const wsClient = createClient({
-			url: soundtrackWSURL,
+			url: ENDPOINTS.ws,
 			webSocketImpl: WebSocket,
 			connectionParams: {
 				Authorization: `Basic ${apiKey}`,
@@ -510,7 +512,7 @@ class SoundtrackInstance extends InstanceBase {
 		this.updateActions()
 		this.updateFeedbacks()
 		this.updatePresets()
-		this.checkFeedbacks()
+		this.checkAllFeedbacks()
 	}
 
 	async runPlaybackSubscription(wsClient) {
@@ -622,7 +624,7 @@ class SoundtrackInstance extends InstanceBase {
 			this.pollTimer = setInterval(this.calculateProgress.bind(this), 1000)
 		}
 
-		this.checkFeedbacks()
+		this.checkAllFeedbacks()
 	}
 
 	stopProgressTimer() {
@@ -671,4 +673,6 @@ class SoundtrackInstance extends InstanceBase {
 	}
 }
 
-runEntrypoint(SoundtrackInstance, UpgradeScripts)
+module.exports = SoundtrackInstance
+module.exports.ENDPOINTS = ENDPOINTS
+module.exports.UpgradeScripts = UpgradeScripts

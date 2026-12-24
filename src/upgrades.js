@@ -1,3 +1,5 @@
+const { FixupNumericOrVariablesValueToExpressions } = require('@companion-module/base')
+
 module.exports = [
 	/*
 	 * Place your upgrade scripts here
@@ -16,5 +18,25 @@ module.exports = [
 			updatedActions: [],
 			updatedFeedbacks: [],
 		}
+	},
+	// v3.0.0: Volume and Track Index changed from text, which could hold variables, to numbers or expressions
+	function (_context, props) {
+		const result = { updatedConfig: null, updatedActions: [], updatedFeedbacks: [] }
+		const numberOptions = {
+			set_volume: 'volume',
+			assign_source: 'sourceTrackIndex',
+			assign_playlist: 'sourceTrackIndex',
+		}
+		for (const action of props.actions) {
+			const id = numberOptions[action.actionId]
+			const option = action.options[id]
+			if (!option || option.isExpression || typeof option.value === 'number') continue
+			action.options[id] =
+				id === 'sourceTrackIndex' && String(option.value ?? '').trim() === ''
+					? { isExpression: false, value: 0 }
+					: FixupNumericOrVariablesValueToExpressions(option)
+			result.updatedActions.push(action)
+		}
+		return result
 	},
 ]
