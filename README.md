@@ -4,6 +4,12 @@ See [HELP.md](./companion/HELP.md) and [LICENSE](./LICENSE)
 
 Controls Soundtrack Your Brand via [their API](https://studio.apollographql.com/public/soundtrack/)
 
+**V3.0.1**
+
+- Fix API keys and buttons saved by older versions not being converted in the released module
+- Network errors give the reason again, instead of only "fetch failed"
+- Keep the zone names in the settings when Soundtrack can't be reached
+
 **V3.0.0**
 
 - Requires Companion 4.3 or later (moved to version 2.0 of the Companion module API)

@@ -67,7 +67,7 @@ For "Assign source by ID", open the playlist, station or schedule on the Soundtr
 
 - **Transport:** Play and Pause (lit while playing or paused), Skip, and volume 0, 4, 8, 12 and 16
 - **Now Playing:** current track and artist, up next, time remaining, elapsed / duration, volume, playback state, current playlist and an explicit-content warning
-- **Playlists and Schedules:** one button per item in your library that starts it immediately, lit while it is playing
+- **Playlists** and **Schedules:** one button per item in your library that starts it immediately, lit while it is playing
 - **Announcements:** one button per announcement that plays it immediately
 
 ## Variables
