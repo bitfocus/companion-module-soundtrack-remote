@@ -1,10 +1,11 @@
 {
 	"name": "soundtrack-remote",
-	"version": "2.2.0",
+	"version": "3.0.0",
 	"main": "src/main.js",
 	"scripts": {
 		"format": "prettier -w .",
-		"package": "companion-module-build"
+		"package": "companion-module-build",
+		"test": "node --test --test-force-exit \"test/*.test.*js\""
 	},
 	"license": "MIT",
 	"repository": {
@@ -16,15 +17,16 @@
 		"yarn": "^4"
 	},
 	"dependencies": {
-		"@companion-module/base": "~1.14.1",
-		"graphql": "^16.8.1",
-		"graphql-request": "^5.0.0",
-		"graphql-ws": "^5.16.0",
-		"ws": "^8.23.0"
+		"@companion-module/base": "~2.0.4",
+		"graphql": "^16.15.0",
+		"graphql-request": "^5.2.0",
+		"graphql-ws": "^5.16.2",
+		"ws": "^8.23.4"
 	},
 	"devDependencies": {
-		"@companion-module/tools": "^2.8.0",
-		"prettier": "^3.7.4"
+		"@companion-module/host": "^1.2.1",
+		"@companion-module/tools": "^3.2.2",
+		"prettier": "^3.10.3"
 	},
 	"prettier": "@companion-module/tools/.prettierrc.json",
 	"packageManager": "yarn@4.12.0"

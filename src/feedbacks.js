@@ -22,6 +22,7 @@ module.exports = function (self) {
 					{ id: 'playing', label: 'Playing' },
 					{ id: 'paused', label: 'Paused' },
 					{ id: 'unpaired', label: 'Unpaired' },
+					{ id: 'not_supported', label: 'Not Supported' },
 				],
 			},
 		],
@@ -46,6 +47,7 @@ module.exports = function (self) {
 					{ id: 'AUTO', label: 'Auto' },
 					{ id: 'LINEAR', label: 'Linear' },
 					{ id: 'SHUFFLE', label: 'Shuffle' },
+					{ id: 'SMART_SHUFFLE', label: 'Smart Shuffle' },
 				],
 			},
 		],
@@ -92,7 +94,9 @@ module.exports = function (self) {
 				type: 'dropdown',
 				label: 'Playlist',
 				choices: self.playlists,
-				default: self.playlists.length > 0 ? self.playlists[0].id : '',
+				default: self.playlists[0]?.id ?? '',
+				// Keep saved feedbacks valid while the library hasn't loaded
+				allowCustom: true,
 			},
 		],
 		callback: function (feedback) {
@@ -119,7 +123,9 @@ module.exports = function (self) {
 				type: 'dropdown',
 				label: 'Schedule',
 				choices: self.schedules,
-				default: self.schedules.length > 0 ? self.schedules[0].id : '',
+				default: self.schedules[0]?.id ?? '',
+				// Keep saved feedbacks valid while the library hasn't loaded
+				allowCustom: true,
 			},
 		],
 		callback: function (feedback) {
