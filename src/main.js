@@ -2,7 +2,6 @@ const { InstanceBase, InstanceStatus } = require('@companion-module/base')
 const { GraphQLClient } = require('graphql-request')
 const WebSocket = require('ws')
 const { createClient } = require('graphql-ws')
-const UpgradeScripts = require('./upgrades')
 const UpdateActions = require('./actions')
 const UpdateVariables = require('./variables')
 const UpdateFeedbacks = require('./feedbacks')
@@ -70,7 +69,11 @@ const playableFields = `
 function errorMessage(error) {
 	// graphql-ws rejects with an array of GraphQL errors when the server reports one
 	if (Array.isArray(error)) return error.map((e) => e?.message ?? JSON.stringify(e)).join('; ')
-	if (error?.message) return error.message
+	if (error?.message) {
+		// fetch only says "fetch failed", and gives the reason as the cause
+		const cause = error.cause?.message || error.cause?.code
+		return cause ? `${error.message}: ${cause}` : error.message
+	}
 	if (error?.reason) return `${error.code ?? ''} ${error.reason}`.trim()
 	if (error?.code) return `WebSocket closed with code ${error.code}`
 	return String(error)
@@ -141,8 +144,18 @@ class SoundtrackInstance extends InstanceBase {
 		// HTTP GraphQL client for queries and mutations
 		this.client = new GraphQLClient(ENDPOINTS.http, {
 			headers: { authorization: `Basic ${apiKey}` },
-			fetch: (url, options) => fetch(url, { ...options, signal: AbortSignal.timeout(TIMING.requestTimeoutMs) }),
+			fetch: async (url, options) => {
+				try {
+					return await fetch(url, { ...options, signal: AbortSignal.timeout(TIMING.requestTimeoutMs) })
+				} catch (error) {
+					throw new Error(errorMessage(error))
+				}
+			},
 		})
+
+		// Keep the zone names through a failed lookup, unless they belong to another API key
+		if (apiKey !== this.zonesApiKey) this.zones = []
+		this.zonesApiKey = apiKey
 
 		// Keep the zone dropdown populated whenever an API key is set
 		const zonesLoaded = await this.getZones()
@@ -434,7 +447,6 @@ class SoundtrackInstance extends InstanceBase {
 			return true
 		} catch (error) {
 			this.log('error', 'Error getting zones: ' + errorMessage(error))
-			this.zones = []
 			if (setStatus) {
 				this.updateStatus(InstanceStatus.ConnectionFailure, 'Could not list zones, check the API key')
 			}
@@ -691,4 +703,3 @@ class SoundtrackInstance extends InstanceBase {
 module.exports = SoundtrackInstance
 module.exports.ENDPOINTS = ENDPOINTS
 module.exports.TIMING = TIMING
-module.exports.UpgradeScripts = UpgradeScripts

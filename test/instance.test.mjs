@@ -4,7 +4,12 @@ import http from 'node:http'
 import { once } from 'node:events'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { WebSocketServer } from 'ws'
-import { Module as SoundtrackInstance, assertDefinitionsAreValid, startModule } from './companion-host.mjs'
+import {
+	Module as SoundtrackInstance,
+	assertDefinitionsAreValid,
+	startModule,
+	upgradeScripts,
+} from './companion-host.mjs'
 import { badNetwork } from './bad-network.mjs'
 
 const cleanups = []
@@ -215,11 +220,21 @@ test('presets reference real definitions and give every option', async () => {
 	}
 })
 
+test('an unreachable API gives the reason, and keeps the zone names', async () => {
+	await fakeSoundtrack()
+	const t = await connect()
+	SoundtrackInstance.ENDPOINTS.http = 'http://127.0.0.1:1/v2'
+	await t.instance.init({ zone_id: 'zone1' }, false, { api_key: 'key' })
+	assert.ok(t.logs.some(({ message }) => /Error getting zones: fetch failed: ./.test(message)))
+	await assert.rejects(t.run('play'), /fetch failed: ./)
+	assert.deepEqual(t.instance.zones, [{ id: 'zone1', label: 'Lobby' }])
+	await t.instance.init({ zone_id: 'zone1' }, false, { api_key: 'another key' })
+	assert.deepEqual(t.instance.zones, [])
+})
+
 // Run every upgrade script in order, as Companion does for a connection from an old version
 function upgrade({ config = null, secrets, actions = [] }) {
-	const results = SoundtrackInstance.UpgradeScripts.map((script) =>
-		script({}, { config, secrets, actions, feedbacks: [] }),
-	)
+	const results = upgradeScripts.map((script) => script({}, { config, secrets, actions, feedbacks: [] }))
 	return { results, actions }
 }
 const value = (v) => ({ isExpression: false, value: v })
