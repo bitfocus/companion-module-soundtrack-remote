@@ -15,6 +15,7 @@ const keepAliveMs = 15000
 const pongTimeoutMs = 5000
 const maxRetryDelayMs = 30000
 const restartDelayMs = 60000
+const resubscribeDelayMs = 2000
 
 // Fields requested for both the current and the upcoming track
 const playableFields = `
@@ -67,6 +68,11 @@ function errorMessage(error) {
 	return String(error)
 }
 
+// The key was refused: a 4403 close (which graphql-ws would retry) or an HTTP 401/403 to the WebSocket upgrade
+function isAuthFailure(event) {
+	return event?.code === 4403 || /^Unexpected server response: 40[13]$/.test(event?.message ?? '')
+}
+
 class SoundtrackInstance extends InstanceBase {
 	constructor(internal) {
 		super(internal)
@@ -83,6 +89,7 @@ class SoundtrackInstance extends InstanceBase {
 		this.libraryError = null
 		this.wsConnected = false
 		this.restartPending = false
+		this.resubscribeAttempts = 0
 		this.playbackIterator = null
 		this.resetPlaybackState()
 	}
@@ -150,10 +157,9 @@ class SoundtrackInstance extends InstanceBase {
 			// Ping the server so a silently dropped connection is noticed and re-established
 			keepAlive: keepAliveMs,
 			retryAttempts: Infinity,
-			// graphql-ws retries close events (but not network errors) by default and deliberately retries
-			// 4403 Forbidden; treat a refused key as fatal so the status says so and the restart takes over
-			shouldRetry: (event) =>
-				typeof event === 'object' && event !== null && 'code' in event && 'reason' in event && event.code !== 4403,
+			// graphql-ws gives up on network errors (refused connection, DNS failure) by default, so retry those
+			// too. A refused key is fatal so the status says so and the restart takes over
+			shouldRetry: (event) => !isAuthFailure(event),
 			retryWait: async (retries) => {
 				const delay = Math.min(1000 * 2 ** retries, maxRetryDelayMs) + Math.random() * 1000
 				await new Promise((resolve) => setTimeout(resolve, delay))
@@ -189,6 +195,10 @@ class SoundtrackInstance extends InstanceBase {
 			this.wsConnected = true
 			if (this.libraryError) {
 				this.updateStatus(InstanceStatus.UnknownWarning, this.libraryError)
+				// The library may have failed because of the outage that just ended, so try again
+				this.reloadLibrary(wsClient).catch((error) => {
+					this.log('error', 'Error reloading library: ' + errorMessage(error))
+				})
 			} else {
 				this.updateStatus(InstanceStatus.Ok)
 			}
@@ -208,12 +218,22 @@ class SoundtrackInstance extends InstanceBase {
 			this.updateStatus(InstanceStatus.Connecting, 'Reconnecting')
 		})
 
+		this.resubscribeAttempts = 0
+		this.startPlaybackSubscription(wsClient)
+
+		this.getLibrary().catch((error) => {
+			this.log('error', 'Error getting library: ' + errorMessage(error))
+		})
+	}
+
+	startPlaybackSubscription(wsClient) {
+		const startedAt = Date.now()
 		this.runPlaybackSubscription(wsClient).then(
 			() => {
 				if (this.wsClient !== wsClient) return
-				this.log('warn', 'Playback subscription completed, restarting')
-				this.updateStatus(InstanceStatus.Connecting, 'Playback updates stopped, restarting in a minute')
-				this.scheduleRestart(wsClient)
+				this.log('warn', 'Playback subscription completed, resubscribing')
+				this.updateStatus(InstanceStatus.Connecting, 'Playback updates stopped, resubscribing')
+				this.scheduleResubscribe(wsClient, Date.now() - startedAt)
 			},
 			(error) => {
 				if (this.wsClient !== wsClient) return
@@ -222,10 +242,20 @@ class SoundtrackInstance extends InstanceBase {
 				this.scheduleRestart(wsClient)
 			},
 		)
+	}
 
-		this.getLibrary().catch((error) => {
-			this.log('error', 'Error getting library: ' + errorMessage(error))
-		})
+	// Subscribe again after the server ends the subscription, backing off if it keeps ending it quickly
+	scheduleResubscribe(wsClient, lifetimeMs) {
+		if (lifetimeMs >= restartDelayMs) this.resubscribeAttempts = 0
+		const delay = Math.min(resubscribeDelayMs * 2 ** this.resubscribeAttempts, restartDelayMs)
+		this.resubscribeAttempts++
+		this.restartPending = true
+		clearTimeout(this.restartTimer)
+		this.restartTimer = setTimeout(() => {
+			if (this.wsClient !== wsClient) return
+			this.restartPending = false
+			this.startPlaybackSubscription(wsClient)
+		}, delay)
 	}
 
 	// Start over after a fatal subscription error (for example a revoked key) instead of staying dead
@@ -393,6 +423,13 @@ class SoundtrackInstance extends InstanceBase {
 			}
 			return false
 		}
+	}
+
+	// Reload what an outage kept from loading, including the zone dropdown
+	async reloadLibrary(wsClient) {
+		if (this.zones.length === 0) await this.getZones({ setStatus: false })
+		if (this.wsClient !== wsClient) return
+		await this.getLibrary()
 	}
 
 	async getLibrary() {
